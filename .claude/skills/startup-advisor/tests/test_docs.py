@@ -36,6 +36,20 @@ class SkillDocTests(unittest.TestCase):
         ):
             self.assertIn(token, text)
 
+    def test_skill_mentions_writeback_protocol(self):
+        text = (BASE / "SKILL.md").read_text(encoding="utf-8")
+        for token in (
+            "结论即回写",
+            "方向变更协议",
+            "启动对账",
+            "矛盾扫描",
+            "validate --strict",
+            "已被取代",
+            "取代：",
+            "回写四问",
+        ):
+            self.assertIn(token, text)
+
     def test_skill_omits_removed_commands_and_files(self):
         text = (BASE / "SKILL.md").read_text(encoding="utf-8")
         for token in ("resume", "doctor", "project promote", "_inbox"):
@@ -69,6 +83,7 @@ TEMPLATE_HEADINGS = {
         "## 结论",
         "## 未决问题",
         "## 决定",
+        "## 回写",
         "## 行动项",
         "## 下一步",
     ),
@@ -156,7 +171,16 @@ class ExecutionPlaybookTests(unittest.TestCase):
 class MemoryModelTests(unittest.TestCase):
     def test_sections(self):
         text = (BASE / "references/memory-model.md").read_text(encoding="utf-8")
-        for token in ("目录结构", "frontmatter", "更新规则", "读写策略", "命名", "当前理解"):
+        for token in (
+            "目录结构",
+            "frontmatter",
+            "更新规则",
+            "读写策略",
+            "命名",
+            "当前理解",
+            "决策状态",
+            "回写与对账",
+        ):
             self.assertIn(token, text)
 
 

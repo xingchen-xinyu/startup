@@ -26,6 +26,7 @@ python -m unittest discover -s .claude/skills/startup-advisor/tests -p "test_cli
 python .claude/skills/startup-advisor/scripts/advisor.py init
 python .claude/skills/startup-advisor/scripts/advisor.py context --json
 python .claude/skills/startup-advisor/scripts/advisor.py validate
+python .claude/skills/startup-advisor/scripts/advisor.py validate --strict
 ```
 
 没有 pyproject、requirements 或第三方依赖，只用 Python 标准库。`advisor.py` 也支持 `--root <项目根>`，测试即通过它指向临时目录。
@@ -59,6 +60,7 @@ python .claude/skills/startup-advisor/scripts/advisor.py validate
 - **模板占位符**：`templates/` 里的 `{{NAME}}` 等必须在实例化时替换，`validate` 会拒绝残留的 `{{` / `}}`。
 - **输出只增不改**：新稿用递增 `version`，不覆盖旧文件；`validate` 校验 `brief` 引用存在且 `version >= 1`。
 - **归档不删数据**：方向归档通过 `stage: archived` + `portfolio.md` 登记完成，不移动或删除目录。
+- **结论即回写**：新结论当轮写回；推翻旧结论时 decisions 新旧互指、PLAN 原地改写、TODO 清理；收尾跑 `validate --strict`。
 - **命名**：方向目录名去掉 Windows 非法字符、逗号、控制字符、首尾空白/点，最长 48 字符；目录名是稳定 ID，改显示名只改 `PLAN.md` 的 `name`。文件名统一 `YYYY-MM-DD-<主题>`。
 - **顾问不越界**：不写正式交付物、不替用户拍板、不编造证据、不把猜测写成已确认；敏感信息只进 `ventures/me/`。
 - **`ventures/` 是用户私人数据**：不要提交、不要在测试中改写它。所有测试用 `tempfile` 建临时工作区（见 `tests/helpers.py`）。
@@ -71,5 +73,7 @@ python .claude/skills/startup-advisor/scripts/advisor.py validate
 - `SKILL.md` 必须包含 `顾问档`、`参谋档`、`brief`、`execution-assistant`、`init`/`context`/`validate`、`按需访谈`、`收尾`、`BLOCKED`、`项目根目录`，且不得出现已移除的 `resume`、`doctor`、`_inbox` 等字样。
 - 模板的固定章节标题被逐个断言（例如 `PLAN.md` 的「关键假设与证据」、`note.md` 的「未决问题」）；调整章节结构要连带更新 `TEMPLATE_HEADINGS`。
 - 旧设计文件不得复活：`conversation-guide.md`、`data-model.md`、`templates/IDEA.md`、`PROJECT.md`、`discussion.md`。
+- `SKILL.md` 新增必选词：`结论即回写`、`方向变更协议`、`启动对账`、`矛盾扫描`、`validate --strict`、`已被取代`、`取代：`。
+- `templates/note.md` 新增 `## 回写` 小节，调整章节结构要同步 `TEMPLATE_HEADINGS`。
 
 `docs/superpowers/specs/` 与 `plans/` 是历史设计与实施记录，不是当前行为的事实源；当前设计以 `2026-10-26-startup-advisor-redesign-design.md` 为准。`.superpowers/` 已被 gitignore，属于过程产物。
