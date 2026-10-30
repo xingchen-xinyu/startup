@@ -30,6 +30,9 @@ class SkillDocTests(unittest.TestCase):
             "反馈回环",
             "给方案前核对上下文",
             "发送前自检",
+            "优先级",
+            "出口",
+            "先读最近纪要的「当前理解」块",
         ):
             self.assertIn(token, text)
 
