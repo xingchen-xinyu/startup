@@ -141,7 +141,7 @@ next_step: 访谈 3 家团队，确认企业版定价锚点
 ```
 
 `mode`：`coach` / `exec` / `mixed`。`status`：`open` / `closed`。
-顾问档写 mode: coach；参谋档写 mode: exec；同一次讨论两者都有时写 mode: mixed。
+理解档与顾问档写 `mode: coach`；参谋档写 `mode: exec`；同一次讨论两者都有时写 `mode: mixed`。
 
 正文固定节：议题、关键原话、当前理解、讨论要点、结论、未决问题、决定、行动项、下一步。
 
@@ -248,10 +248,9 @@ author: execution-assistant
 - `me/writing-style.md`（只检查是否为空）
 - 当前主攻的 `PLAN.md`
 - 最近一份 `status: open` 的纪要
-- 最近纪要中的「当前理解」块
 - `TODO.md` 前几条未完成项
 
-按需读取：旧纪要、`decisions.md`、`insights.md` 全文、`writing-style.md`、其他方向的 `PLAN.md`。
+按需读取：旧纪要、`decisions.md`、`insights.md` 全文、`writing-style.md`、其他方向的 `PLAN.md`；进入理解档时，读取最近纪要中的「当前理解」块。
 
 执行助手只读：brief、`writing-style.md`、当前方向 `PLAN.md`、本文件、`references/execution-playbook.md`、brief 点名的材料。
 
