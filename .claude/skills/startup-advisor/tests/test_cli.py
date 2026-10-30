@@ -95,6 +95,68 @@ def make_plan(name="AI 知识库", stage="validating"):
     )
 
 
+def synced_workspace(root: Path) -> Path:
+    ventures = init_workspace(root)
+    write(
+        ventures / "portfolio.md",
+        "---\nmain: ai-kb\nincubating:\narchived:\nupdated: 2026-10-27\n---\n",
+    )
+    write(
+        ventures / "ai-kb/PLAN.md",
+        "---\nname: AI 知识库\nstage: validating\n"
+        "one_liner: 帮小团队做内部知识库\n"
+        "created: 2026-10-20\nupdated: 2026-10-27\n"
+        "next_action: 确认主产品容器\n---\n",
+    )
+    write(
+        ventures / "ai-kb/notes/2026-10-27-容器.md",
+        "---\ntitle: 容器\ndate: 2026-10-27\ndirection: ai-kb\n"
+        "mode: coach\nstatus: open\nnext_step: 确认主产品容器\n---\n\n"
+        "## 未决问题\n- 容器选哪个？\n",
+    )
+    return ventures
+
+
+def write_decisions(direction: Path, *entries: str) -> None:
+    write(direction / "decisions.md", "\n\n".join(entries) + "\n")
+
+
+def decision_entry(
+    date: str,
+    title: str,
+    status: str | None = None,
+    supersedes: str | None = None,
+    plan: str | None = None,
+) -> str:
+    lines = [f"## {date} · {title}"]
+    if status is not None:
+        lines.append(f"- 状态：{status}")
+    if supersedes is not None:
+        lines.append(f"- 取代：{supersedes}")
+    if plan is not None:
+        lines.append(f"- PLAN：{plan}")
+    lines.append("- 决定：测试决议。")
+    return "\n".join(lines)
+
+
+def write_supersede_decisions(direction: Path) -> None:
+    write_decisions(
+        direction,
+        decision_entry(
+            "2026-10-26",
+            "8 周为主产品",
+            status="已被取代（2026-10-27 · 主产品改为花园长周期）",
+        ),
+        decision_entry(
+            "2026-10-27",
+            "主产品改为花园长周期",
+            status="有效",
+            supersedes="2026-10-26 · 8 周为主产品",
+            plan="已更新（2026-10-27）",
+        ),
+    )
+
+
 class ContextTests(unittest.TestCase):
     def test_context_on_empty_workspace(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -207,6 +269,93 @@ class ContextTests(unittest.TestCase):
             self.assertEqual(data["incubating"][0]["name"], "pet-social")
 
 
+class ContextSyncTests(unittest.TestCase):
+    def test_context_reports_sync_and_active_decisions(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            ventures = synced_workspace(root)
+            write_supersede_decisions(ventures / "ai-kb")
+            code, out, err = run_cli(root, "context", "--json")
+            self.assertEqual(code, 0, out + err)
+            data = json.loads(out)
+            self.assertEqual(data["sync"]["plan_updated"], "2026-10-27")
+            self.assertEqual(data["sync"]["latest_note_date"], "2026-10-27")
+            self.assertEqual(data["sync"]["drift"], [])
+            self.assertEqual(data["sync"]["hints"], [])
+            self.assertFalse(data["sync"]["pending"])
+            self.assertEqual(
+                data["active_decisions"],
+                [{"date": "2026-10-27", "title": "主产品改为花园长周期"}],
+            )
+
+    def test_context_detects_plan_note_drift(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            ventures = synced_workspace(root)
+            write(
+                ventures / "ai-kb/notes/2026-10-28-换方向.md",
+                "---\ntitle: 换方向\ndate: 2026-10-28\ndirection: ai-kb\n"
+                "mode: coach\nstatus: open\nnext_step: 先验证用户需求\n---\n",
+            )
+            code, out, err = run_cli(root, "context", "--json")
+            self.assertEqual(code, 0, out + err)
+            data = json.loads(out)
+            drift = "\n".join(data["sync"]["drift"])
+            hints = "\n".join(data["sync"]["hints"])
+            self.assertIn("PLAN.updated 早于最新纪要日期", drift)
+            self.assertIn("PLAN.next_action 与最新纪要 next_step 不一致", hints)
+
+    def test_context_reports_next_action_hint(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            ventures = synced_workspace(root)
+            write(
+                ventures / "ai-kb/notes/2026-10-27-容器.md",
+                "---\ntitle: 容器\ndate: 2026-10-27\ndirection: ai-kb\n"
+                "mode: coach\nstatus: open\nnext_step: 先验证用户需求\n---\n",
+            )
+            code, out, err = run_cli(root, "context", "--json")
+            self.assertEqual(code, 0, out + err)
+            data = json.loads(out)
+            self.assertEqual(data["sync"]["drift"], [])
+            self.assertIn(
+                "PLAN.next_action 与最新纪要 next_step 不一致",
+                "\n".join(data["sync"]["hints"]),
+            )
+
+    def test_context_marks_pending_proposal(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            ventures = synced_workspace(root)
+            write(
+                ventures / "ai-kb/notes/2026-10-28-提案.md",
+                "---\ntitle: 提案\ndate: 2026-10-28\ndirection: ai-kb\n"
+                "mode: coach\nstatus: open\nnext_step: 先验证用户需求\n---\n\n"
+                "## 回写\n\n- PLAN.md：待确认（提案未拍板）\n",
+            )
+            code, out, err = run_cli(root, "context", "--json")
+            self.assertEqual(code, 0, out + err)
+            data = json.loads(out)
+            self.assertTrue(data["sync"]["pending"])
+            self.assertTrue(data["sync"]["drift"])
+
+    def test_context_human_output_shows_drift_and_decisions(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            ventures = synced_workspace(root)
+            write_supersede_decisions(ventures / "ai-kb")
+            write(
+                ventures / "ai-kb/notes/2026-10-28-换方向.md",
+                "---\ntitle: 换方向\ndate: 2026-10-28\ndirection: ai-kb\n"
+                "mode: coach\nstatus: open\nnext_step: 先验证用户需求\n---\n",
+            )
+            code, out, err = run_cli(root, "context")
+            self.assertEqual(code, 0, out + err)
+            self.assertIn("对账提示：", out)
+            self.assertIn("有效决策（最近 5 条）：", out)
+            self.assertIn("2026-10-27 · 主产品改为花园长周期", out)
+
+
 def valid_workspace(root: Path) -> Path:
     ventures = init_workspace(root)
     write(
@@ -230,7 +379,7 @@ def valid_workspace(root: Path) -> Path:
     write(
         ventures / "ai-kb/notes/2026-10-26-定价.md",
         "---\ntitle: 定价\ndate: 2026-10-26\ndirection: ai-kb\n"
-        "mode: coach\nstatus: open\nnext_step: 访谈 3 家\n---\n\n"
+        "mode: coach\nstatus: open\nnext_step: 访谈 3 家团队\n---\n\n"
         "## 未决问题\n- 定价锚点？\n",
     )
     write(

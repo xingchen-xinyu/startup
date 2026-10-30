@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import argparse
+import difflib
 import json
 import os
 import re
@@ -37,6 +38,11 @@ REQUIRED_PLAN_KEYS = (
     "created",
     "updated",
     "next_action",
+)
+DECISION_HEADING_RE = re.compile(r"^##\s+(\d{4}-\d{2}-\d{2})\s*·\s*(.+?)\s*$")
+DECISION_REF_RE = re.compile(r"^(\d{4}-\d{2}-\d{2})\s*·\s*(.+?)\s*$")
+PLAN_FIELD_RE = re.compile(
+    r"^已更新\s*(?:[（(]\s*(\d{4}-\d{2}-\d{2})\s*[）)])?$"
 )
 WINDOWS_ILLEGAL = set('<>:"/\\|?*')
 RESERVED_NAMES = (
@@ -136,6 +142,32 @@ def section_items(body: str, heading: str) -> list[str]:
             if item:
                 items.append(item)
     return items
+
+
+def normalize_text(value: str) -> str:
+    return re.sub(r"\s+", "", value).rstrip("。；;，,")
+
+
+def text_similarity(left: str, right: str) -> float:
+    return difflib.SequenceMatcher(
+        None, normalize_text(left), normalize_text(right)
+    ).ratio()
+
+
+def is_iso_date(value: str) -> bool:
+    return bool(re.fullmatch(r"\d{4}-\d{2}-\d{2}", value.strip()))
+
+
+def parse_bullet_field(line: str) -> tuple[str, str] | None:
+    stripped = line.strip()
+    if not stripped.startswith("- "):
+        return None
+    item = stripped[2:].strip()
+    for separator in ("：", ":"):
+        if separator in item:
+            key, value = item.split(separator, 1)
+            return key.strip(), value.strip()
+    return None
 
 
 def body_without_section(body: str, heading: str) -> str:
@@ -270,6 +302,124 @@ def latest_open_note(direction: Path) -> tuple[Path, dict[str, str], str] | None
     return path, meta, body
 
 
+def parse_decisions(direction: Path) -> list[dict]:
+    text = read_text(direction / "decisions.md")
+    if text is None:
+        return []
+    _meta, body, _errors = parse_frontmatter(text)
+    decisions: list[dict] = []
+    current: dict | None = None
+    for line in body.splitlines():
+        stripped = line.strip()
+        if stripped.startswith("## "):
+            if current is not None:
+                decisions.append(current)
+                current = None
+            heading = DECISION_HEADING_RE.match(stripped)
+            if heading:
+                current = {
+                    "date": heading.group(1),
+                    "title": heading.group(2).strip(),
+                    "status": "有效",
+                    "status_raw": "",
+                    "supersedes": [],
+                    "plan": "",
+                }
+            continue
+        if current is None:
+            continue
+        field = parse_bullet_field(line)
+        if field is None:
+            continue
+        key, value = field
+        if key == "状态":
+            current["status_raw"] = value
+            if value.startswith("已被取代"):
+                current["status"] = "已被取代"
+            elif value.startswith("已撤销"):
+                current["status"] = "已撤销"
+            elif value.startswith("有效"):
+                current["status"] = "有效"
+            else:
+                current["status"] = "非法"
+        elif key == "取代":
+            reference = DECISION_REF_RE.match(value)
+            if reference:
+                current["supersedes"].append(
+                    {
+                        "date": reference.group(1),
+                        "title": reference.group(2).strip(),
+                    }
+                )
+        elif key == "PLAN":
+            current["plan"] = value
+    if current is not None:
+        decisions.append(current)
+    return decisions
+
+
+def note_marks_plan_pending(body: str) -> bool:
+    section = body_section(body, "回写")
+    return bool(re.search(r"PLAN\.md\s*[：:]\s*待确认", section))
+
+
+def collect_sync_state(direction: Path) -> dict:
+    plan, _plan_body, _plan_errors = read_plan(direction)
+    plan_updated = plan.get("updated", "").strip()
+    plan_next_action = plan.get("next_action", "").strip()
+    found = latest_open_note(direction)
+    if found is None:
+        return {
+            "plan_updated": plan_updated,
+            "latest_note_date": "",
+            "plan_next_action": plan_next_action,
+            "note_next_step": "",
+            "pending": False,
+            "drift": [],
+            "hints": [],
+        }
+    _path, meta, body = found
+    note_date = meta.get("date", "").strip()
+    note_next_step = meta.get("next_step", "").strip()
+    drift: list[str] = []
+    hints: list[str] = []
+    if plan_updated and not is_iso_date(plan_updated):
+        hints.append(f"PLAN.updated 日期格式无法解析：{plan_updated}")
+    if note_date and not is_iso_date(note_date):
+        hints.append(f"最新纪要 date 日期格式无法解析：{note_date}")
+    if is_iso_date(plan_updated) and is_iso_date(note_date):
+        if note_date > plan_updated:
+            drift.append(
+                "PLAN.updated 早于最新纪要日期"
+                f"（PLAN={plan_updated}，纪要={note_date}）"
+            )
+    if plan_next_action and note_next_step:
+        if text_similarity(plan_next_action, note_next_step) < 0.5:
+            hints.append("PLAN.next_action 与最新纪要 next_step 不一致")
+    return {
+        "plan_updated": plan_updated,
+        "latest_note_date": note_date,
+        "plan_next_action": plan_next_action,
+        "note_next_step": note_next_step,
+        "pending": note_marks_plan_pending(body),
+        "drift": drift,
+        "hints": hints,
+    }
+
+
+def collect_active_decisions(direction: Path, limit: int = 5) -> list[dict]:
+    decisions = [
+        decision
+        for decision in parse_decisions(direction)
+        if decision["status"] == "有效"
+    ]
+    decisions.sort(key=lambda item: item["date"], reverse=True)
+    return [
+        {"date": decision["date"], "title": decision["title"]}
+        for decision in decisions[:limit]
+    ]
+
+
 def open_todos(direction: Path, limit: int = 3) -> list[str]:
     if limit <= 0:
         return []
@@ -326,8 +476,11 @@ def collect_context(ventures: Path) -> dict:
     latest = None
     open_questions: list[str] = []
     todos: list[str] = []
+    sync: dict = {}
+    active_decisions: list[dict] = []
     if main_slug and (ventures / main_slug).is_dir():
-        found = latest_open_note(ventures / main_slug)
+        direction = ventures / main_slug
+        found = latest_open_note(direction)
         if found:
             path, note_meta, note_body = found
             latest = {
@@ -337,7 +490,9 @@ def collect_context(ventures: Path) -> dict:
                 "next_step": note_meta.get("next_step", ""),
             }
             open_questions = section_items(note_body, "未决问题")
-        todos = open_todos(ventures / main_slug)
+        todos = open_todos(direction)
+        sync = collect_sync_state(direction)
+        active_decisions = collect_active_decisions(direction)
     me = {
         "profile": profile_state(ventures / "me" / "profile.md"),
         "self": profile_state(ventures / "me" / "self.md"),
@@ -359,6 +514,8 @@ def collect_context(ventures: Path) -> dict:
         "main": main,
         "incubating": incubating,
         "latest_open_note": latest,
+        "sync": sync,
+        "active_decisions": active_decisions,
         "open_questions": open_questions,
         "todos": todos,
         "me": me,
@@ -384,6 +541,24 @@ def print_context(context: dict) -> None:
                 print(f"- {question}")
     else:
         print("最近未结束：无")
+    sync = context.get("sync", {})
+    if sync:
+        drift = sync.get("drift", [])
+        hints = sync.get("hints", [])
+        if drift or hints:
+            print("对账提示：")
+            for item in drift:
+                print(f"- {item}")
+            for item in hints:
+                print(f"- {item}（弱信号，请人工确认）")
+        if sync.get("pending"):
+            print("对账：待确认提案（PLAN 未同步）")
+        elif not drift and not hints:
+            print("对账：正常")
+    if context.get("active_decisions"):
+        print("有效决策（最近 5 条）：")
+        for decision in context["active_decisions"]:
+            print(f"- {decision['date']} · {decision['title']}")
     if context["todos"]:
         print("待办：")
         for todo in context["todos"]:
