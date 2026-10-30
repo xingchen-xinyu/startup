@@ -47,6 +47,8 @@ class SkillDocTests(unittest.TestCase):
             "已被取代",
             "取代：",
             "回写四问",
+            "sync.drift",
+            "sync.hints",
         ):
             self.assertIn(token, text)
 
@@ -135,6 +137,14 @@ class TemplateHeadingTests(unittest.TestCase):
             text = (BASE / "templates" / name).read_text(encoding="utf-8")
             for heading in headings:
                 self.assertIn(heading, text, f"{name} 缺少章节：{heading}")
+
+    def test_note_writeback_between_decisions_and_actions(self):
+        text = (BASE / "templates" / "note.md").read_text(encoding="utf-8")
+        decisions = text.index("## 决定")
+        writeback = text.index("## 回写")
+        actions = text.index("## 行动项")
+        self.assertLess(decisions, writeback, "`## 回写` 应在 `## 决定` 之后")
+        self.assertLess(writeback, actions, "`## 回写` 应在 `## 行动项` 之前")
 
 
 class CoachingPlaybookTests(unittest.TestCase):

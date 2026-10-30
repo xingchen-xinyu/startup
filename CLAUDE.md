@@ -73,7 +73,7 @@ python .claude/skills/startup-advisor/scripts/advisor.py validate --strict
 - `SKILL.md` 必须包含 `顾问档`、`参谋档`、`brief`、`execution-assistant`、`init`/`context`/`validate`、`按需访谈`、`收尾`、`BLOCKED`、`项目根目录`，且不得出现已移除的 `resume`、`doctor`、`_inbox` 等字样。
 - 模板的固定章节标题被逐个断言（例如 `PLAN.md` 的「关键假设与证据」、`note.md` 的「未决问题」）；调整章节结构要连带更新 `TEMPLATE_HEADINGS`。
 - 旧设计文件不得复活：`conversation-guide.md`、`data-model.md`、`templates/IDEA.md`、`PROJECT.md`、`discussion.md`。
-- `SKILL.md` 新增必选词：`结论即回写`、`方向变更协议`、`启动对账`、`矛盾扫描`、`validate --strict`、`已被取代`、`取代：`。
+- `SKILL.md` 新增必选词：`结论即回写`、`方向变更协议`、`启动对账`、`矛盾扫描`、`validate --strict`、`已被取代`、`取代：`、`回写四问`。
 - `templates/note.md` 新增 `## 回写` 小节，调整章节结构要同步 `TEMPLATE_HEADINGS`。
 
-`docs/superpowers/specs/` 与 `plans/` 是历史设计与实施记录，不是当前行为的事实源；当前设计以 `2026-10-26-startup-advisor-redesign-design.md` 为准。`.superpowers/` 已被 gitignore，属于过程产物。
+`docs/superpowers/specs/` 与 `plans/` 是历史设计与实施记录，不是当前行为的事实源；当前设计以 `docs/superpowers/specs/` 下的最新设计为准；`2026-10-26-startup-advisor-redesign-design.md`、`2026-10-30-startup-advisor-interaction-design.md` 与 `2026-10-30-startup-advisor-writeback-design.md` 是分层关系，不是互相取代。`.superpowers/` 已被 gitignore，属于过程产物。
