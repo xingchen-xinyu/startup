@@ -646,6 +646,303 @@ class ValidateTests(unittest.TestCase):
             self.assertIn("存在未替换的模板占位符", out)
 
 
+class StrictValidateTests(unittest.TestCase):
+    def test_validate_strict_passes_when_synced(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            synced_workspace(root)
+            code, out, err = run_cli(root, "validate", "--strict")
+            self.assertEqual(code, 0, out + err)
+            self.assertIn("校验通过", out)
+
+    def test_validate_warns_on_drift_without_strict(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            ventures = synced_workspace(root)
+            write(
+                ventures / "ai-kb/notes/2026-10-28-换方向.md",
+                "---\ntitle: 换方向\ndate: 2026-10-28\ndirection: ai-kb\n"
+                "mode: coach\nstatus: open\nnext_step: 先验证用户需求\n---\n",
+            )
+            code, out, err = run_cli(root, "validate")
+            self.assertEqual(code, 0, out + err)
+            self.assertIn(
+                "提示：ai-kb: 对账：PLAN.updated 早于最新纪要日期",
+                out,
+            )
+
+    def test_validate_strict_fails_on_drift(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            ventures = synced_workspace(root)
+            write(
+                ventures / "ai-kb/notes/2026-10-28-换方向.md",
+                "---\ntitle: 换方向\ndate: 2026-10-28\ndirection: ai-kb\n"
+                "mode: coach\nstatus: open\nnext_step: 先验证用户需求\n---\n",
+            )
+            code, out, err = run_cli(root, "validate", "--strict")
+            self.assertEqual(code, 1, out + err)
+            self.assertIn(
+                "错误：ai-kb: 对账：PLAN.updated 早于最新纪要日期",
+                out,
+            )
+
+    def test_validate_strict_passes_with_next_action_hint(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            ventures = synced_workspace(root)
+            write(
+                ventures / "ai-kb/notes/2026-10-27-容器.md",
+                "---\ntitle: 容器\ndate: 2026-10-27\ndirection: ai-kb\n"
+                "mode: coach\nstatus: open\nnext_step: 先验证用户需求\n---\n",
+            )
+            code, out, err = run_cli(root, "validate", "--strict")
+            self.assertEqual(code, 0, out + err)
+            self.assertIn(
+                "对账提示：PLAN.next_action 与最新纪要 next_step 不一致",
+                out,
+            )
+
+    def test_validate_strict_passes_with_pending_note(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            ventures = synced_workspace(root)
+            write(
+                ventures / "ai-kb/notes/2026-10-28-提案.md",
+                "---\ntitle: 提案\ndate: 2026-10-28\ndirection: ai-kb\n"
+                "mode: coach\nstatus: open\nnext_step: 先验证用户需求\n---\n\n"
+                "## 回写\n\n- PLAN.md：待确认（提案未拍板）\n",
+            )
+            code, out, err = run_cli(root, "validate", "--strict")
+            self.assertEqual(code, 0, out + err)
+            self.assertIn("待确认", out)
+
+    def test_validate_strict_passes_with_supersede(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            ventures = synced_workspace(root)
+            write_supersede_decisions(ventures / "ai-kb")
+            code, out, err = run_cli(root, "validate", "--strict")
+            self.assertEqual(code, 0, out + err)
+            self.assertIn("校验通过", out)
+
+    def test_supersede_missing_reference_fails_strict(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            ventures = synced_workspace(root)
+            write_decisions(
+                ventures / "ai-kb",
+                decision_entry(
+                    "2026-10-27",
+                    "新决议",
+                    status="有效",
+                    supersedes="2026-10-26 · 不存在",
+                    plan="已更新（2026-10-27）",
+                ),
+            )
+            code, out, err = run_cli(root, "validate", "--strict")
+            self.assertEqual(code, 1, out + err)
+            self.assertIn("取代引用不存在", out)
+
+    def test_supersede_old_status_missing_fails_strict(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            ventures = synced_workspace(root)
+            write_decisions(
+                ventures / "ai-kb",
+                decision_entry("2026-10-26", "旧决议"),
+                decision_entry(
+                    "2026-10-27",
+                    "新决议",
+                    status="有效",
+                    supersedes="2026-10-26 · 旧决议",
+                    plan="已更新（2026-10-27）",
+                ),
+            )
+            code, out, err = run_cli(root, "validate", "--strict")
+            self.assertEqual(code, 1, out + err)
+            self.assertIn("旧决议未标记为已被取代", out)
+
+    def test_supersede_orphan_fails_strict(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            ventures = synced_workspace(root)
+            write_decisions(
+                ventures / "ai-kb",
+                decision_entry(
+                    "2026-10-26",
+                    "旧决议",
+                    status="已被取代（2026-10-27 · 新决议）",
+                ),
+                decision_entry("2026-10-27", "新决议", status="有效"),
+            )
+            code, out, err = run_cli(root, "validate", "--strict")
+            self.assertEqual(code, 1, out + err)
+            self.assertIn("但没有新决议引用它", out)
+
+    def test_supersede_missing_plan_field_fails_strict(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            ventures = synced_workspace(root)
+            write_decisions(
+                ventures / "ai-kb",
+                decision_entry(
+                    "2026-10-26",
+                    "旧决议",
+                    status="已被取代（2026-10-27 · 新决议）",
+                ),
+                decision_entry(
+                    "2026-10-27",
+                    "新决议",
+                    status="有效",
+                    supersedes="2026-10-26 · 旧决议",
+                ),
+            )
+            code, out, err = run_cli(root, "validate", "--strict")
+            self.assertEqual(code, 1, out + err)
+            self.assertIn("缺少 PLAN 字段", out)
+
+    def test_supersede_plan_pending_fails_strict(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            ventures = synced_workspace(root)
+            write_decisions(
+                ventures / "ai-kb",
+                decision_entry(
+                    "2026-10-26",
+                    "旧决议",
+                    status="已被取代（2026-10-27 · 新决议）",
+                ),
+                decision_entry(
+                    "2026-10-27",
+                    "新决议",
+                    status="有效",
+                    supersedes="2026-10-26 · 旧决议",
+                    plan="待确认（提案未拍板）",
+                ),
+            )
+            code, out, err = run_cli(root, "validate", "--strict")
+            self.assertEqual(code, 1, out + err)
+            self.assertIn("必须写 PLAN：已更新", out)
+
+    def test_supersede_plan_not_updated_fails_strict(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            ventures = synced_workspace(root)
+            write_decisions(
+                ventures / "ai-kb",
+                decision_entry(
+                    "2026-10-26",
+                    "旧决议",
+                    status="已被取代（2026-10-27 · 新决议）",
+                ),
+                decision_entry(
+                    "2026-10-27",
+                    "新决议",
+                    status="有效",
+                    supersedes="2026-10-26 · 旧决议",
+                    plan="无需更新",
+                ),
+            )
+            code, out, err = run_cli(root, "validate", "--strict")
+            self.assertEqual(code, 1, out + err)
+            self.assertIn("必须写 PLAN：已更新", out)
+
+    def test_supersede_plan_date_after_plan_updated_fails_strict(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            ventures = synced_workspace(root)
+            write_decisions(
+                ventures / "ai-kb",
+                decision_entry(
+                    "2026-10-26",
+                    "旧决议",
+                    status="已被取代（2026-10-27 · 新决议）",
+                ),
+                decision_entry(
+                    "2026-10-27",
+                    "新决议",
+                    status="有效",
+                    supersedes="2026-10-26 · 旧决议",
+                    plan="已更新（2026-10-28）",
+                ),
+            )
+            code, out, err = run_cli(root, "validate", "--strict")
+            self.assertEqual(code, 1, out + err)
+            self.assertIn("PLAN：已更新日期晚于 PLAN.updated", out)
+
+    def test_supersede_chain_passes_strict(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            ventures = synced_workspace(root)
+            write(
+                ventures / "ai-kb/PLAN.md",
+                "---\nname: AI 知识库\nstage: validating\n"
+                "one_liner: 帮小团队做内部知识库\n"
+                "created: 2026-10-20\nupdated: 2026-10-28\n"
+                "next_action: 确认主产品容器\n---\n",
+            )
+            write(
+                ventures / "ai-kb/notes/2026-10-28-容器.md",
+                "---\ntitle: 容器\ndate: 2026-10-28\ndirection: ai-kb\n"
+                "mode: coach\nstatus: open\nnext_step: 确认主产品容器\n---\n",
+            )
+            write_decisions(
+                ventures / "ai-kb",
+                decision_entry(
+                    "2026-10-26",
+                    "A",
+                    status="已被取代（2026-10-27 · B）",
+                ),
+                decision_entry(
+                    "2026-10-27",
+                    "B",
+                    status="已被取代（2026-10-28 · C）",
+                    supersedes="2026-10-26 · A",
+                    plan="已更新（2026-10-27）",
+                ),
+                decision_entry(
+                    "2026-10-28",
+                    "C",
+                    status="有效",
+                    supersedes="2026-10-27 · B",
+                    plan="已更新（2026-10-28）",
+                ),
+            )
+            code, out, err = run_cli(root, "validate", "--strict")
+            self.assertEqual(code, 0, out + err)
+
+    def test_decision_without_status_defaults_active(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            ventures = synced_workspace(root)
+            write_decisions(
+                ventures / "ai-kb",
+                decision_entry("2026-10-27", "旧格式决议"),
+            )
+            code, out, err = run_cli(root, "context", "--json")
+            self.assertEqual(code, 0, out + err)
+            data = json.loads(out)
+            self.assertEqual(
+                data["active_decisions"],
+                [{"date": "2026-10-27", "title": "旧格式决议"}],
+            )
+            code, out, err = run_cli(root, "validate", "--strict")
+            self.assertEqual(code, 0, out + err)
+
+    def test_invalid_decision_status_is_error_without_strict(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            ventures = synced_workspace(root)
+            write_decisions(
+                ventures / "ai-kb",
+                decision_entry("2026-10-27", "坏状态", status="未知"),
+            )
+            code, out, err = run_cli(root, "validate")
+            self.assertEqual(code, 1, out + err)
+            self.assertIn("非法决议状态", out)
+
+
 class OpenTodosTests(unittest.TestCase):
     def test_non_positive_limit_returns_empty(self):
         from helpers import advisor
@@ -664,7 +961,7 @@ class ErrorBoundaryTests(unittest.TestCase):
             root = Path(tmp)
             original = advisor.cmd_validate
 
-            def boom(_root):
+            def boom(_root, strict=False):
                 raise OSError("磁盘读取失败")
 
             advisor.cmd_validate = boom

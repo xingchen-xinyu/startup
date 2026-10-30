@@ -420,6 +420,98 @@ def collect_active_decisions(direction: Path, limit: int = 5) -> list[dict]:
     ]
 
 
+def parse_plan_field(value: str) -> dict:
+    value = value.strip()
+    if value.startswith("待确认"):
+        return {"status": "待确认", "date": ""}
+    if value.startswith("无需更新"):
+        return {"status": "无需更新", "date": ""}
+    match = PLAN_FIELD_RE.match(value)
+    if match:
+        return {"status": "已更新", "date": match.group(1) or ""}
+    return {"status": "未知", "date": ""}
+
+
+def decision_format_errors(decisions: list[dict]) -> list[str]:
+    errors: list[str] = []
+    for decision in decisions:
+        if decision["status"] == "非法":
+            errors.append(
+                f"非法决议状态：{decision['date']} · {decision['title']}："
+                f"{decision['status_raw']}"
+            )
+    return errors
+
+
+def decision_integrity_checks(
+    decisions: list[dict], plan_updated: str
+) -> list[str]:
+    checks: list[str] = []
+    by_key: dict[tuple[str, str], list[dict]] = {}
+    for decision in decisions:
+        by_key.setdefault(
+            (decision["date"], decision["title"]), []
+        ).append(decision)
+    referenced: set[int] = set()
+    for decision in decisions:
+        label = f"{decision['date']} · {decision['title']}"
+        if decision["status"] == "非法":
+            continue
+        for reference in decision["supersedes"]:
+            matches = by_key.get(
+                (reference["date"], reference["title"]), []
+            )
+            if not matches:
+                checks.append(
+                    f"决议「{label}」的取代引用不存在："
+                    f"{reference['date']} · {reference['title']}"
+                )
+                continue
+            if len(matches) > 1:
+                checks.append(
+                    f"决议「{label}」的取代引用有歧义："
+                    f"{reference['date']} · {reference['title']}"
+                )
+                continue
+            old = matches[0]
+            referenced.add(id(old))
+            if old is decision:
+                checks.append(f"决议「{label}」不能取代自己")
+                continue
+            if old["status"] != "已被取代":
+                checks.append(
+                    f"旧决议未标记为已被取代："
+                    f"{reference['date']} · {reference['title']}"
+                )
+        if decision["supersedes"]:
+            if not decision["plan"]:
+                checks.append(f"取代型决议缺少 PLAN 字段：{label}")
+            else:
+                plan_field = parse_plan_field(decision["plan"])
+                if plan_field["status"] != "已更新":
+                    checks.append(
+                        f"取代型决议必须写 PLAN：已更新：{label}"
+                    )
+                elif plan_field["date"]:
+                    if is_iso_date(plan_updated):
+                        if plan_field["date"] > plan_updated:
+                            checks.append(
+                                f"PLAN：已更新日期晚于 PLAN.updated：{label}"
+                            )
+                elif is_iso_date(plan_updated):
+                    if decision["date"] > plan_updated:
+                        checks.append(f"PLAN.updated 早于决议日期：{label}")
+    for decision in decisions:
+        if decision["status"] != "已被取代":
+            continue
+        if id(decision) not in referenced:
+            checks.append(
+                f"旧决议标记为已被取代，但没有新决议引用它："
+                f"{decision['date']} · {decision['title']}"
+            )
+    return checks
+
+
 def open_todos(direction: Path, limit: int = 3) -> list[str]:
     if limit <= 0:
         return []
@@ -719,11 +811,14 @@ def validate_output(
         errors.append(f"{direction.name}/{rel}: 文件名 {error}")
 
 
-def validate_workspace(ventures: Path) -> tuple[list[str], list[str]]:
+def validate_workspace(
+    ventures: Path,
+) -> tuple[list[str], list[str], list[str]]:
     errors: list[str] = []
     warnings: list[str] = []
+    strict_checks: list[str] = []
     if not ventures.is_dir():
-        return [f"工作区不存在：{ventures}"], warnings
+        return [f"工作区不存在：{ventures}"], warnings, strict_checks
     required = (
         "portfolio.md",
         "me/profile.md",
@@ -823,7 +918,29 @@ def validate_workspace(ventures: Path) -> tuple[list[str], list[str]]:
         if outputs_dir.is_dir():
             for output_path in sorted(outputs_dir.glob("*.md")):
                 validate_output(direction, output_path, errors, warnings)
-    return errors, warnings
+        decisions = parse_decisions(direction)
+        for error in decision_format_errors(decisions):
+            errors.append(f"{slug}: {error}")
+        if slug == main:
+            strict_checks.extend(
+                f"{slug}: {check}"
+                for check in decision_integrity_checks(
+                    decisions, plan.get("updated", "").strip()
+                )
+            )
+            sync = collect_sync_state(direction)
+            for hint in sync.get("hints", []):
+                warnings.append(f"{slug}: 对账提示：{hint}")
+            if sync["drift"]:
+                if sync["pending"]:
+                    warnings.append(
+                        f"{slug}: 对账待确认，PLAN 未同步（提案未拍板）"
+                    )
+                else:
+                    strict_checks.extend(
+                        f"{slug}: 对账：{item}" for item in sync["drift"]
+                    )
+    return errors, warnings, strict_checks
 
 
 def cmd_context(root: Path, as_json: bool) -> int:
@@ -835,16 +952,25 @@ def cmd_context(root: Path, as_json: bool) -> int:
     return 0
 
 
-def cmd_validate(root: Path) -> int:
-    errors, warnings = validate_workspace(root / "ventures")
+def cmd_validate(root: Path, strict: bool = False) -> int:
+    errors, warnings, strict_checks = validate_workspace(root / "ventures")
     for warning in warnings:
         print(f"警告：{warning}")
+    if strict:
+        for check in strict_checks:
+            print(f"错误：{check}")
+        all_errors = errors + strict_checks
+    else:
+        for check in strict_checks:
+            print(f"提示：{check}")
+        all_errors = list(errors)
     for error in errors:
         print(f"错误：{error}")
-    if errors:
-        print(f"校验失败：{len(errors)} 个错误，{len(warnings)} 个警告")
+    if all_errors:
+        print(f"校验失败：{len(all_errors)} 个错误，{len(warnings)} 个警告")
         return 1
-    print(f"校验通过：0 个错误，{len(warnings)} 个警告")
+    hints = 0 if strict else len(strict_checks)
+    print(f"校验通过：0 个错误，{len(warnings)} 个警告，{hints} 个提示")
     return 0
 
 
@@ -856,7 +982,10 @@ def main(argv: list[str] | None = None, root: Path | None = None) -> int:
     subparsers.add_parser("init", help="初始化工作区")
     context_parser = subparsers.add_parser("context", help="输出当前上下文")
     context_parser.add_argument("--json", action="store_true", help="输出 JSON")
-    subparsers.add_parser("validate", help="校验工作区一致性")
+    validate_parser = subparsers.add_parser("validate", help="校验工作区一致性")
+    validate_parser.add_argument(
+        "--strict", action="store_true", help="把对账提示视为错误"
+    )
     args = parser.parse_args(argv)
     base = (Path(root) if root is not None else args.root) or Path.cwd()
     base = base.resolve()
@@ -866,7 +995,7 @@ def main(argv: list[str] | None = None, root: Path | None = None) -> int:
         if args.command == "context":
             return cmd_context(base, args.json)
         if args.command == "validate":
-            return cmd_validate(base)
+            return cmd_validate(base, args.strict)
     except (OSError, UnicodeError) as error:
         print(f"错误：{error}", file=sys.stderr)
         return 1
