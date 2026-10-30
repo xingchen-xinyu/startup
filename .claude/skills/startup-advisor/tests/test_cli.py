@@ -744,6 +744,23 @@ class StrictValidateTests(unittest.TestCase):
             self.assertEqual(code, 1, out + err)
             self.assertIn("取代引用不存在", out)
 
+    def test_supersede_malformed_reference_fails_strict(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            ventures = synced_workspace(root)
+            write_decisions(
+                ventures / "ai-kb",
+                decision_entry(
+                    "2026-10-27",
+                    "新决议",
+                    status="有效",
+                    supersedes="8周为主产品",
+                ),
+            )
+            code, out, err = run_cli(root, "validate", "--strict")
+            self.assertEqual(code, 1, out + err)
+            self.assertIn("取代引用格式无法解析", out)
+
     def test_supersede_old_status_missing_fails_strict(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

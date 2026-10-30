@@ -323,6 +323,7 @@ def parse_decisions(direction: Path) -> list[dict]:
                     "status": "有效",
                     "status_raw": "",
                     "supersedes": [],
+                    "supersede_errors": [],
                     "plan": "",
                 }
             continue
@@ -351,6 +352,8 @@ def parse_decisions(direction: Path) -> list[dict]:
                         "title": reference.group(2).strip(),
                     }
                 )
+            else:
+                current["supersede_errors"].append(value)
         elif key == "PLAN":
             current["plan"] = value
     if current is not None:
@@ -455,6 +458,10 @@ def decision_integrity_checks(
     referenced: set[int] = set()
     for decision in decisions:
         label = f"{decision['date']} · {decision['title']}"
+        for raw_reference in decision.get("supersede_errors", []):
+            checks.append(
+                f"决议「{label}」的取代引用格式无法解析：{raw_reference}"
+            )
         if decision["status"] == "非法":
             continue
         for reference in decision["supersedes"]:
@@ -984,7 +991,7 @@ def main(argv: list[str] | None = None, root: Path | None = None) -> int:
     context_parser.add_argument("--json", action="store_true", help="输出 JSON")
     validate_parser = subparsers.add_parser("validate", help="校验工作区一致性")
     validate_parser.add_argument(
-        "--strict", action="store_true", help="把对账提示视为错误"
+        "--strict", action="store_true", help="把对账和决议完整性提示视为错误"
     )
     args = parser.parse_args(argv)
     base = (Path(root) if root is not None else args.root) or Path.cwd()
